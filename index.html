@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pomodoro Timer</title>
+<style>
+  :root {
+    --bg: #1a1a2e;
+    --card: #16213e;
+    --accent: #e94560;
+    --accent-soft: #533483;
+    --text: #eaeaea;
+    --muted: #9aa0b4;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .card {
+    background: var(--card);
+    border-radius: 20px;
+    padding: 36px 40px 28px;
+    width: 100%;
+    max-width: 420px;
+    text-align: center;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  }
+  h1 { font-size: 1.4rem; letter-spacing: 0.04em; margin-bottom: 4px; }
+  .subtitle { color: var(--muted); font-size: 0.9rem; margin-bottom: 24px; }
+  .modes { display: flex; gap: 8px; justify-content: center; margin-bottom: 24px; }
+  .modes button {
+    flex: 1;
+    padding: 8px 4px;
+    border: 1px solid var(--accent-soft);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .modes button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .ring { position: relative; width: 240px; height: 240px; margin: 0 auto 24px; }
+  .ring svg { transform: rotate(-90deg); width: 100%; height: 100%; }
+  .ring circle { fill: none; stroke-width: 10; }
+  .ring .track { stroke: rgba(255, 255, 255, 0.08); }
+  .ring .progress { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 0.3s linear; }
+  .time {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .time .digits { font-size: 3.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .time .label { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+  .controls { display: flex; gap: 10px; justify-content: center; margin-bottom: 20px; }
+  .controls button {
+    padding: 12px 26px;
+    border: none;
+    border-radius: 999px;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  #startBtn { background: var(--accent); color: #fff; min-width: 120px; }
+  #resetBtn { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+  .dots { display: flex; gap: 8px; justify-content: center; margin-bottom: 20px; }
+  .dots span {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.15);
+  }
+  .dots span.done { background: var(--accent); }
+  .settings {
+    display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding-top: 18px;
+  }
+  .settings label { color: var(--muted); font-size: 0.85rem; display: flex; flex-direction: column; gap: 4px; }
+  .settings input {
+    width: 64px; padding: 6px 8px; border-radius: 8px;
+    border: 1px solid var(--accent-soft); background: var(--bg);
+    color: var(--text); font-size: 1rem; text-align: center;
+  }
+  .settings input:focus { outline: 2px solid var(--accent); }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Pomodoro Timer</h1>
+    <p class="subtitle">Focus in short sprints, rest on purpose.</p>
+
+    <div class="modes">
+      <button id="modeFocus" class="active">Focus</button>
+      <button id="modeShort">Short Break</button>
+      <button id="modeLong">Long Break</button>
+    </div>
+
+    <div class="ring">
+      <svg viewBox="0 0 240 240">
+        <circle class="track" cx="120" cy="120" r="108"></circle>
+        <circle class="progress" id="progressRing" cx="120" cy="120" r="108"></circle>
+      </svg>
+      <div class="time">
+        <div class="digits" id="digits">25:00</div>
+        <div class="label" id="phaseLabel">Ready to focus</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="startBtn">Start</button>
+      <button id="resetBtn">Reset</button>
+    </div>
+
+    <div class="dots" id="dots" title="Completed focus sessions"></div>
+
+    <div class="settings">
+      <label>Focus (min)<input id="focusLen" type="number" min="1" max="120" value="25"></label>
+      <label>Short break (min)<input id="shortLen" type="number" min="1" max="60" value="5"></label>
+      <label>Long break (min)<input id="longLen" type="number" min="1" max="60" value="15"></label>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  var CIRCUMFERENCE = 2 * Math.PI * 108;
+  var SESSIONS_BEFORE_LONG_BREAK = 4;
+
+  var state = {
+    mode: "focus",          // focus | short | long
+    remaining: 25 * 60,     // seconds left
+    total: 25 * 60,         // seconds in current session
+    running: false,
+    completedFocus: 0,
+    timerId: null,
+  };
+
+  var digitsEl = document.getElementById("digits");
+  var labelEl = document.getElementById("phaseLabel");
+  var ringEl = document.getElementById("progressRing");
+  var startBtn = document.getElementById("startBtn");
+  var dotsEl = document.getElementById("dots");
+
+  var focusInput = document.getElementById("focusLen");
+  var shortInput = document.getElementById("shortLen");
+  var longInput = document.getElementById("longLen");
+
+  var modeButtons = {
+    focus: document.getElementById("modeFocus"),
+    short: document.getElementById("modeShort"),
+    long: document.getElementById("modeLong"),
+  };
+
+  var modeLabels = { focus: "Focus time", short: "Short break", long: "Long break" };
+  var modeReady = { focus: "Ready to focus", short: "Ready for a short break", long: "Ready for a long break" };
+
+  ringEl.style.strokeDasharray = CIRCUMFERENCE;
+  ringEl.style.strokeDashoffset = 0;
+
+  function clampMinutes(value, fallback, min, max) {
+    var n = parseInt(value, 10);
+    if (isNaN(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function minutesFor(mode) {
+    if (mode === "short") return clampMinutes(shortInput.value, 5, 1, 60);
+    if (mode === "long") return clampMinutes(longInput.value, 15, 1, 60);
+    return clampMinutes(focusInput.value, 25, 1, 120);
+  }
+
+  function format(seconds) {
+    var m = Math.floor(seconds / 60);
+    var s = seconds % 60;
+    return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  function render() {
+    digitsEl.textContent = format(state.remaining);
+    var fraction = state.total > 0 ? state.remaining / state.total : 0;
+    ringEl.style.strokeDashoffset = String(CIRCUMFERENCE * (1 - fraction));
+    document.title = state.running
+      ? format(state.remaining) + " - " + modeLabels[state.mode]
+      : "Pomodoro Timer";
+    labelEl.textContent = state.running
+      ? modeLabels[state.mode]
+      : modeReady[state.mode];
+    startBtn.textContent = state.running ? "Pause" : "Start";
+    renderDots();
+  }
+
+  function renderDots() {
+    dotsEl.innerHTML = "";
+    for (var i = 0; i < SESSIONS_BEFORE_LONG_BREAK; i++) {
+      var dot = document.createElement("span");
+      if (i < state.completedFocus % SESSIONS_BEFORE_LONG_BREAK) {
+        dot.className = "done";
+      }
+      dotsEl.appendChild(dot);
+    }
+  }
+
+  function setMode(mode) {
+    stopTimer();
+    state.mode = mode;
+    state.total = minutesFor(mode) * 60;
+    state.remaining = state.total;
+    Object.keys(modeButtons).forEach(function (key) {
+      modeButtons[key].classList.toggle("active", key === mode);
+    });
+    render();
+  }
+
+  function beep() {
+    try {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.25, 0.5].forEach(function (delay) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.frequency.value = 880;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        var t = ctx.currentTime + delay;
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.4, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+        osc.start(t);
+        osc.stop(t + 0.25);
+      });
+    } catch (e) { /* audio unavailable: silent finish */ }
+  }
+
+  function onSessionEnd() {
+    stopTimer();
+    beep();
+    if (state.mode === "focus") {
+      state.completedFocus += 1;
+      var next = (state.completedFocus % SESSIONS_BEFORE_LONG_BREAK === 0) ? "long" : "short";
+      setMode(next);
+    } else {
+      setMode("focus");
+    }
+    if (navigator.vibrate) navigator.vibrate(200);
+  }
+
+  function tick() {
+    if (state.remaining > 0) {
+      state.remaining -= 1;
+      render();
+      if (state.remaining === 0) onSessionEnd();
+    }
+  }
+
+  function startTimer() {
+    if (state.timerId !== null) return;
+    state.running = true;
+    state.timerId = setInterval(tick, 1000);
+    render();
+  }
+
+  function stopTimer() {
+    if (state.timerId !== null) {
+      clearInterval(state.timerId);
+      state.timerId = null;
+    }
+    state.running = false;
+  }
+
+  startBtn.addEventListener("click", function () {
+    if (state.running) {
+      stopTimer();
+    } else {
+      if (state.remaining === 0) {
+        state.total = minutesFor(state.mode) * 60;
+        state.remaining = state.total;
+      }
+      startTimer();
+    }
+    render();
+  });
+
+  document.getElementById("resetBtn").addEventListener("click", function () {
+    stopTimer();
+    state.total = minutesFor(state.mode) * 60;
+    state.remaining = state.total;
+    render();
+  });
+
+  Object.keys(modeButtons).forEach(function (key) {
+    modeButtons[key].addEventListener("click", function () { setMode(key); });
+  });
+
+  [focusInput, shortInput, longInput].forEach(function (input) {
+    input.addEventListener("change", function () {
+      if (!state.running) {
+        state.total = minutesFor(state.mode) * 60;
+        state.remaining = state.total;
+        render();
+      }
+    });
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.code === "Space" && document.activeElement.tagName !== "INPUT") {
+      e.preventDefault();
+      startBtn.click();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
